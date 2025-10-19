@@ -48,7 +48,7 @@ Future<void> showItemDialog(
         FilledButton(
           onPressed: () async {
             if (formKey.currentState!.validate()) {
-              final added = ref
+              final added = await ref
                   .read(managerProvider.notifier)
                   .addOrUpdateWith(
                     ModeloItem(

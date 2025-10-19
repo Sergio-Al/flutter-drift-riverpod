@@ -1,58 +1,44 @@
-// modelo_item_providers.dart
-import 'package:carrito_provider_sqlite/data/consultas.dart';
-import 'package:carrito_provider_sqlite/data/sqlite_db.dart';
+import 'package:carrito_provider_sqlite/db/app_database.dart';
 import 'package:carrito_provider_sqlite/models/modelo_item.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 // Provee la DB (ajústalo si ya lo tienes en otro archivo)
-final appDbProvider = Provider<AppDb>((ref) => AppDb());
-
-// Provee el DAO (Data Access Object)
-final modeloItemDaoProvider = Provider<ModeloItemDao>((ref) {
-  final db = ref.watch(appDbProvider);
-  return ModeloItemDao(db);
+final appDatabaseProvider = Provider<AppDatabase>((ref) {
+  final db = AppDatabase();
+  ref.onDispose(() => db.close());
+  return db;
 });
 
-// Lista completa (orden por defecto: id ASC)
-final itemsListaProvider = FutureProvider<List<ModeloItem>>((ref) async {
-  final dao = ref.watch(modeloItemDaoProvider);
-  return dao.listarTodo();
+// Stream providers for reactive data
+final itemsStreamProvider = StreamProvider<List<ModeloItem>>((ref) {
+  final db = ref.watch(appDatabaseProvider);
+  return db.watchAllItems().map(
+    (productos) => productos.map(ModeloItem.fromDrift).toList(),
+  );
 });
 
-// Lista filtrada por inCart
-final itemsFiltradosProvider = FutureProvider.family<List<ModeloItem>, bool>((
-  ref,
-  inCart,
-) async {
-  final dao = ref.watch(modeloItemDaoProvider);
-  return dao.listarFiltrado(inCart);
+final filteredItemsStreamProvider = StreamProvider.family<List<ModeloItem>, bool>((ref, inCart) {
+  final db = ref.watch(appDatabaseProvider);
+  return db.watchFilteredItems(inCart).map(
+    (productos) => productos.map(ModeloItem.fromDrift).toList(),
+  );
 });
 
-// Buscar por id (puede devolver null si no existe)
-final itemPorIdProvider = FutureProvider.family<ModeloItem?, int>((
-  ref,
-  id,
-) async {
-  final dao = ref.watch(modeloItemDaoProvider);
-  return dao.buscar(id);
-});
-
+// Controller for database operations
 class ModeloItemController extends AsyncNotifier<void> {
-  late final ModeloItemDao _dao;
+  late final AppDatabase _db;
 
   @override
   Future<void> build() async {
-    _dao = ref.read(modeloItemDaoProvider);
-    // No llevamos estado local; este controller solo orquesta acciones.
+    _db = ref.read(appDatabaseProvider);
   }
 
   Future<ModeloItem> guardar(String nombre) async {
     state = const AsyncLoading();
     try {
-      final created = await _dao.guardar(nombre);
-      _refrescarListas(created.id);
+      final producto = await _db.insertItem(nombre);
       state = const AsyncData(null);
-      return created;
+      return ModeloItem.fromDrift(producto);
     } catch (e, st) {
       state = AsyncError(e, st);
       rethrow;
@@ -62,8 +48,7 @@ class ModeloItemController extends AsyncNotifier<void> {
   Future<int> eliminar(int id) async {
     state = const AsyncLoading();
     try {
-      final count = await _dao.eliminar(id);
-      _refrescarListas(id);
+      final count = await _db.deleteItem(id);
       state = const AsyncData(null);
       return count;
     } catch (e, st) {
@@ -72,25 +57,31 @@ class ModeloItemController extends AsyncNotifier<void> {
     }
   }
 
-  // Método para actualizar solo el nombre de un producto por su ID
-  Future<int> modificarNombre(int? id, String nuevoNombre) async {
-    final result = await _dao.modificarNombre(id!, nuevoNombre);
-
-    return result; // Retorna el número de filas afectadas (1 si fue exitoso)
+  Future<int> modificarNombre(int id, String nuevoNombre) async {
+    state = const AsyncLoading();
+    try {
+      final count = await _db.updateItemName(id, nuevoNombre);
+      state = const AsyncData(null);
+      return count;
+    } catch (e, st) {
+      state = AsyncError(e, st);
+      rethrow;
+    }
   }
 
-  /// Invalida proveedores de listas y del item puntual (si aplica)
-  void _refrescarListas(int? maybeId) {
-    // Listas
-    ref.invalidate(itemsListaProvider);
-    ref.invalidate(itemsFiltradosProvider(true));
-    ref.invalidate(itemsFiltradosProvider(false));
-    // Item puntual
-    if (maybeId != null) {
-      ref.invalidate(itemPorIdProvider(maybeId));
+  Future<int> toggleInCart(int id) async {
+    state = const AsyncLoading();
+    try {
+      final count = await _db.toggleInCart(id);
+      state = const AsyncData(null);
+      return count;
+    } catch (e, st) {
+      state = AsyncError(e, st);
+      rethrow;
     }
   }
 }
 
-final modeloItemControllerProvider =
-    AsyncNotifierProvider<ModeloItemController, void>(ModeloItemController.new);
+final modeloItemControllerProvider = AsyncNotifierProvider<ModeloItemController, void>(
+  () => ModeloItemController(),
+);

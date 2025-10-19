@@ -9,7 +9,8 @@ class HomePage extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    List<ModeloItem> carItems = ref.watch(fiteredCartListProvider);
+    final selectedMenu = ref.watch(menuProvider);
+    final carItems = ref.watch(filteredItemsProvider);
 
     return Scaffold(
       backgroundColor: Colors.brown.shade200,
@@ -21,47 +22,59 @@ class HomePage extends ConsumerWidget {
         ),
         actions: [
           DropdownButton(
+            value: selectedMenu,
+            dropdownColor: Colors.brown.shade100,
             items: menuItems
                 .map((String e) => DropdownMenuItem(value: e, child: Text(e)))
                 .toList(),
-            onChanged: (String? value) =>
-                ref.read(menuProvider.notifier).update((_) => value!),
+            onChanged: (String? value) {
+              if (value != null) {
+                ref.read(menuProvider.notifier).state = value;
+              }
+            },
           ),
         ],
       ),
       body: Padding(
         padding: EdgeInsets.all(20),
-        child: ListView.builder(
-          itemCount: carItems.length,
-          itemBuilder: (context, index) {
-            final item = carItems[index];
-            return Padding(
-              padding: const EdgeInsets.all(5.0),
-              child: Card(
-                elevation: 10,
-                child: CheckboxListTile(
-                  title: ListTile(
-                    leading: CircleAvatar(
-                      backgroundColor: Colors.brown,
-                      child: Text(
-                        item.id.toString(),
-                        style: TextStyle(color: Colors.white),
+        child: carItems.isEmpty
+            ? Center(
+                child: Text(
+                  'No hay items',
+                  style: TextStyle(fontSize: 18, color: Colors.brown.shade700),
+                ),
+              )
+            : ListView.builder(
+                itemCount: carItems.length,
+                itemBuilder: (context, index) {
+                  final item = carItems[index];
+                  return Padding(
+                    padding: const EdgeInsets.all(5.0),
+                    child: Card(
+                      elevation: 10,
+                      child: CheckboxListTile(
+                        title: ListTile(
+                          leading: CircleAvatar(
+                            backgroundColor: Colors.brown,
+                            child: Text(
+                              item.id.toString(),
+                              style: TextStyle(color: Colors.white),
+                            ),
+                          ),
+                          title: Text(
+                            item.name.toString(),
+                            style: TextStyle(fontSize: 25),
+                          ),
+                        ),
+                        value: item.inCart,
+                        onChanged: (value) => ref
+                            .read(managerProvider.notifier)
+                            .toggleSelectedById(item.id),
                       ),
                     ),
-                    title: Text(
-                      item.name.toString(),
-                      style: TextStyle(fontSize: 25),
-                    ),
-                  ),
-                  value: item.inCart,
-                  onChanged: (value) => ref
-                      .read(managerProvider.notifier)
-                      .toggleSelectedById(item.id),
-                ),
+                  );
+                },
               ),
-            );
-          },
-        ),
       ),
       floatingActionButton: FloatingActionButton(
         backgroundColor: Colors.brown,

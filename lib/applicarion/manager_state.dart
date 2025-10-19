@@ -1,13 +1,10 @@
 import 'package:carrito_provider_sqlite/applicarion/container_state.dart';
 import 'package:carrito_provider_sqlite/applicarion/provider_consultas.dart';
-import 'package:carrito_provider_sqlite/data/consultas.dart';
-import 'package:carrito_provider_sqlite/data/sqlite_db.dart';
 import 'package:carrito_provider_sqlite/models/modelo_item.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 class ManagerStateNotifier extends StateNotifier<ContainerState> {
   final Ref ref;
-  late final ModeloItemDao _dao;
 
   ManagerStateNotifier(this.ref)
     : super(
@@ -16,107 +13,71 @@ class ManagerStateNotifier extends StateNotifier<ContainerState> {
           inputItem: ModeloItem(id: -1, name: '', inCart: false),
         ),
       ) {
-    _dao = ref.read(modeloItemDaoProvider);
-    _init(); // carga inicial no bloqueante
+    // Listen to database changes
+    _listenToItems();
   }
 
-  Future<void> _init() async {
-    final items = await _dao.listarTodo(orderBy: 'id ASC');
-    state = state.copyWith(items, null);
+  void _listenToItems() {
+    ref.listen<AsyncValue<List<ModeloItem>>>(itemsStreamProvider, (
+      previous,
+      next,
+    ) {
+      next.whenData((items) {
+        state = state.copyWith(items, null);
+      });
+    });
   }
 
-  // metodo para agregar o para modificar un item en la lista
-  bool addOrUpdateWith(ModeloItem item) {
-    if (item.id == -1 || item.name!.trim().isEmpty) return false;
-    final idx = state.listaItem.indexWhere((e) => e.id == item.id);
-    final listaTemporal = [...state.listaItem];
-    if (idx == -1) {
-      listaTemporal.add(item);
-      //---
-      final response = ref
-          .read(modeloItemControllerProvider.notifier)
-          .guardar(item.name.toString());
-      //---
-    } else {
-      listaTemporal[idx] = item;
-      //---
-      final response = ref
-          .read(modeloItemControllerProvider.notifier)
-          .modificarNombre(item.id, item.name.toString());
-      //---
-    }
-    state = state.copyWith(listaTemporal, null);
-    return true;
-  }
+  Future<bool> addOrUpdateWith(ModeloItem item) async {
+    print('Adding or updating item: ${item.id}, ${item.name}');
+    if (item.name!.trim().isEmpty) return false;
 
-  // Cargar un item existente para su edicion
-  bool editItemById(int id) {
-    final idx = state.listaItem.indexWhere((e) => e.id == id);
-    if (idx == -1) return false;
-    state = state.copyWith(null, state.listaItem[idx]);
-    return true;
-  }
+    try {
+      // Check if it's a new item (id == -1) or an existing item
+      final existingItems = state.listaItem
+          .where((i) => i.id == item.id)
+          .toList();
 
-  // Devuelve un item existente de la lista
-  ModeloItem itemElement(int idx) {
-    return state.listaItem[idx];
-  }
-
-  // Elimina un item existente en base al id
-  bool removeItemById(int id) {
-    final listaTemporal = state.listaItem
-        .where((e) => e.id != id)
-        .toList(); // (growable: false);
-    // growable=false significa: crea una lista de tamaño fijo
-    final changed = listaTemporal != state.listaItem;
-    if (changed) {
-      state.copyWith(listaTemporal, null);
-    }
-    return changed;
-  }
-
-  // eliminamos un item de manera segura
-  bool removeItemByIdx(int idx) {
-    if (idx < 0 || idx >= state.listaItem.length) {
-      return false;
-    } else {
-      final listaTemporal = [...state.listaItem]..removeAt(idx);
-      state = state.copyWith(listaTemporal, null);
+      if (existingItems.isEmpty || item.id == -1) {
+        // New item
+        await ref
+            .read(modeloItemControllerProvider.notifier)
+            .guardar(item.name!);
+      } else {
+        // Update existing item
+        await ref
+            .read(modeloItemControllerProvider.notifier)
+            .modificarNombre(item.id!, item.name!);
+      }
       return true;
+    } catch (e) {
+      print('Error in addOrUpdateWith: $e');
+      return false;
     }
   }
 
-  // limpiar el estado de inpuItem
+  // Other methods remain similar but use the controller
+  Future<bool> removeItemById(int id) async {
+    try {
+      await ref.read(modeloItemControllerProvider.notifier).eliminar(id);
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  Future<bool> toggleSelectedById(int? id) async {
+    if (id == null) return false;
+    try {
+      await ref.read(modeloItemControllerProvider.notifier).toggleInCart(id);
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
   void clearInput() {
     state = state.copyWith(null, ModeloItem(id: -1, name: '', inCart: false));
-  }
-
-  // limpiar todo es state
-  void clearAllState() {
-    state = state.copyWith([], ModeloItem(id: -1, name: '', inCart: false));
-  }
-
-  // Devolver la lista completa
-  List<ModeloItem> listaCompleta() {
-    return state.listaItem;
-  }
-
-  bool toggleSelectedById(int? id) {
-    final idx = state.listaItem.indexWhere((e) => e.id == id);
-    if (idx == -1) return false;
-    final itemAnterior = state.listaItem[idx];
-    final itemActualizado = itemAnterior.copyWith(inCart: !itemAnterior.inCart);
-    final listaTemporal = [...state.listaItem];
-    listaTemporal[idx] = itemActualizado;
-    // que tal si el cambio es de un item que eta en el state, tambien lo cambiamos
-    final sameAsInput = state.inputItem.id == id;
-    state = state.copyWith(
-      listaTemporal,
-      sameAsInput
-          ? state.inputItem.copyWith(inCart: itemActualizado.inCart)
-          : null,
-    );
-    return true;
   }
 }
 
@@ -127,23 +88,30 @@ final managerProvider =
 
 var menuItems = ['En el carrito', 'Por comprar', 'Completa'];
 
-final menuProvider = StateProvider<String>((ref) {
-  return 'Completa';
+final menuProvider = StateProvider<String>((ref) => menuItems[0]);
+
+// Helper provider that filters based on the selected menu option
+final filteredItemsProvider = Provider<List<ModeloItem>>((ref) {
+  final menu = ref.watch(menuProvider);
+  final itemsAsync = ref.watch(itemsStreamProvider);
+
+  return itemsAsync.when(
+    data: (items) {
+      switch (menu) {
+        case 'Por comprar':
+          return items.where((item) => !item.inCart).toList();
+        case 'En el carrito':
+          return items.where((item) => item.inCart).toList();
+        default:
+          return items;
+      }
+    },
+    loading: () => [],
+    error: (_, __) => [],
+  );
 });
 
+// Keep this for backward compatibility if needed
 final fiteredCartListProvider = Provider<List<ModeloItem>>((ref) {
-  final filter = ref.watch(menuProvider);
-  final listaTemporal = ref.watch(managerProvider).listaItem;
-  switch (filter) {
-    case 'Completa':
-      return listaTemporal;
-    case 'En el carrito':
-      return listaTemporal.where((item) => item.inCart).toList();
-    case 'Por comprar':
-      return listaTemporal.where((item) => !item.inCart).toList();
-  }
-  throw {};
+  return ref.watch(filteredItemsProvider);
 });
-
-// provider database
-final dbProvider = Provider<AppDb>((_) => AppDb());

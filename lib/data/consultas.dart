@@ -1,64 +1,87 @@
-import 'package:carrito_provider_sqlite/data/sqlite_db.dart';
+import 'package:carrito_provider_sqlite/db/app_database.dart';
 import 'package:carrito_provider_sqlite/models/modelo_item.dart';
-import 'package:sqflite/sqflite.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-class ModeloItemDao {
-  final AppDb _appDb;
-  static const _table = AppDb.table; // 'productos'
 
-  ModeloItemDao(this._appDb);
+final appDatabaseProvider = Provider<AppDatabase>((ref) {
+  final db = AppDatabase();
+  ref.onDispose(() => db.close());
+  return db;
+});
 
-  Future<Database> get _db async => _appDb.database;
+// Stream providers for reactive data
+final itemsStreamProvider = StreamProvider<List<ModeloItem>>((ref) {
+  final db = ref.watch(appDatabaseProvider);
+  return db.watchAllItems().map(
+    (productos) => productos.map(ModeloItem.fromDrift).toList(),
+  );
+});
+
+final filteredItemsStreamProvider = StreamProvider.family<List<ModeloItem>, bool>((ref, inCart) {
+  final db = ref.watch(appDatabaseProvider);
+  return db.watchFilteredItems(inCart).map(
+    (productos) => productos.map(ModeloItem.fromDrift).toList(),
+  );
+});
+
+// Controller for database operations
+class ModeloItemController extends AsyncNotifier<void> {
+  late final AppDatabase _db;
+
+  @override
+  Future<void> build() async {
+    _db = ref.read(appDatabaseProvider);
+  }
 
   Future<ModeloItem> guardar(String nombre) async {
-    final db = await _db;
-    final id = await db.insert(_table, <String, Object?>{
-      'name': nombre,
-      'inCart': 0,
-    }, conflictAlgorithm: ConflictAlgorithm.abort);
-    return ModeloItem(id: id, name: nombre, inCart: false);
+    state = const AsyncLoading();
+    try {
+      final producto = await _db.insertItem(nombre);
+      state = const AsyncData(null);
+      return ModeloItem.fromDrift(producto);
+    } catch (e, st) {
+      state = AsyncError(e, st);
+      rethrow;
+    }
   }
 
   Future<int> eliminar(int id) async {
-    final db = await _db;
-    return db.delete(_table, where: 'id = ?', whereArgs: [id]);
-  }
-
-  Future<ModeloItem?> buscar(int id) async {
-    final db = await _db;
-    final rows = await db.query(
-      _table,
-      where: 'id = ?',
-      whereArgs: [id],
-      limit: 1,
-    );
-    if (rows.isEmpty) return null;
-    return ModeloItem.fromMap(rows.first);
+    state = const AsyncLoading();
+    try {
+      final count = await _db.deleteItem(id);
+      state = const AsyncData(null);
+      return count;
+    } catch (e, st) {
+      state = AsyncError(e, st);
+      rethrow;
+    }
   }
 
   Future<int> modificarNombre(int id, String nuevoNombre) async {
-    final db = await _db;
-    final updateMap = <String, Object?>{'name': nuevoNombre};
-    return db.update(_table, updateMap, where: 'id = ?', whereArgs: [id]);
+    state = const AsyncLoading();
+    try {
+      final count = await _db.updateItemName(id, nuevoNombre);
+      state = const AsyncData(null);
+      return count;
+    } catch (e, st) {
+      state = AsyncError(e, st);
+      rethrow;
+    }
   }
 
-  Future<List<ModeloItem>> listarTodo({String orderBy = 'id ASC'}) async {
-    final db = await _db;
-    final rows = await db.query(_table, orderBy: orderBy);
-    return rows.map(ModeloItem.fromMap).toList(growable: false);
-  }
-
-  Future<List<ModeloItem>> listarFiltrado(
-    bool inCart, {
-    String orderBy = 'name COLLATE NOCASE ASC',
-  }) async {
-    final db = await _db;
-    final rows = await db.query(
-      _table,
-      where: 'inCart = ?',
-      whereArgs: [inCart ? 1 : 0],
-      orderBy: orderBy,
-    );
-    return rows.map(ModeloItem.fromMap).toList(growable: false);
+  Future<int> toggleInCart(int id) async {
+    state = const AsyncLoading();
+    try {
+      final count = await _db.toggleInCart(id);
+      state = const AsyncData(null);
+      return count;
+    } catch (e, st) {
+      state = AsyncError(e, st);
+      rethrow;
+    }
   }
 }
+
+final modeloItemControllerProvider = AsyncNotifierProvider<ModeloItemController, void>(
+  () => ModeloItemController(),
+);

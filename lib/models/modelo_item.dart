@@ -1,3 +1,6 @@
+import 'package:carrito_provider_sqlite/db/app_database.dart';
+import 'package:drift/drift.dart';
+
 class ModeloItem {
   final int? id;
   final String? name;
@@ -7,19 +10,19 @@ class ModeloItem {
 
   //---------
 
-  factory ModeloItem.fromMap(Map<String, Object?> map) => ModeloItem(
-    id: map['id'] as int,
-    name: map['name'] as String,
-    inCart: (map['inCart'] as int) == 1,
+  factory ModeloItem.fromDrift(Producto producto) => ModeloItem(
+    id: producto.id,
+    name: producto.name,
+    inCart: producto.inCart == 1,
   );
 
-  Map<String, Object?> toMap() => {
-    'id': id,
-    'name': name,
-    'inCart': inCart ? 1 : 0,
-  };
+  // Convert to Drift's ProductosCompanion for inserts/updates
+  ProductosCompanion toCompanion() => ProductosCompanion(
+    id: id != null ? Value(id!) : const Value.absent(),
+    name: Value(name!),
+    inCart: Value(inCart ? 1 : 0),
+  );
 
-  //----------
   ModeloItem copyWith({int? id, String? name, bool? inCart}) {
     return ModeloItem(
       id: id ?? this.id,
